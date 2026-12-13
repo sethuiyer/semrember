@@ -16,6 +16,16 @@ It provides three different behaviors:
 A learned prediction can be wrong. Scores are not probabilities. Semrember
 does not generate answers or reconstruct arbitrary documents from its weights.
 
+## Which deals could reopen after your next release?
+
+[**Try Deal Recall**](examples/deal_recall/README.md) with no API keys. A buyer
+asked for records to stay in the European Union. The rep never wrote “EU data
+residency.” See how Semrember finds that lost deal, inspect the evidence and
+export a shortlist for the account owners.
+
+Open `examples/deal_recall/index.html` locally for the interactive synthetic
+demo. With Crystal installed, run `make deal-recall-live` to score your own note.
+
 ## Install
 
 Requires Crystal >= 1.12, Shards, Git, Make, and the system C toolchain/libraries.

@@ -1,0 +1,28 @@
+example,label
+EU data residency is a hard requirement,eu
+Customer records must stay in the European Union,eu
+Needs European hosting for all workspace data,eu
+Cannot store customer data outside the EU,eu
+Requires EU-only storage and backups,eu
+Legal needs a Frankfurt region for data storage,eu
+No US hosting allowed for workspace records,eu
+SCIM provisioning is mandatory,scim
+Automatically deactivate users through Okta,scim
+Needs automatic user provisioning from Entra ID,scim
+Sync groups from the identity provider,scim
+IT needs automated onboarding and offboarding,scim
+Manual user deactivation is a deal breaker,scim
+Directory sync for employee accounts,scim
+Scheduled exports are required,exports
+Email a CSV report every Monday,exports
+Send weekly reports to the finance team,exports
+Automate recurring spreadsheet deliveries,exports
+Needs a daily data export by email,exports
+Reporting team wants monthly CSV delivery,exports
+Schedule reports without a manual download,exports
+No budget this quarter,other
+Pricing too high for the team,other
+Lost to incumbent vendor,other
+Waiting for a mobile app,other
+Project cancelled after merger,other
+Needs an on-premise installation,other

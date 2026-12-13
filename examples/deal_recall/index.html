@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Deal Recall · Semrember</title>
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></symbol>
+    <symbol id="users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2 20v-2a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v2M16 5a3.5 3.5 0 0 1 0 7m2 2a5 5 0 0 1 4 5v1"/></symbol>
+    <symbol id="calendar" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4m-14 3h18M7 15h3m4 0h3"/></symbol>
+    <symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></symbol>
+    <symbol id="plus" viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></symbol>
+    <symbol id="check" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
+    <symbol id="mail" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="m3 7 9 6 9-6"/></symbol>
+    <symbol id="help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 4 2c-1 .7-1.5 1-1.5 2.5M12 17h.01"/></symbol>
+    <symbol id="chevron" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+  </svg>
+  <header>
+    <div class="wrap bar">
+      <div class="brand">
+        <svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true">
+          <rect width="32" height="32" rx="9" fill="#104b3e"/>
+          <path d="m5 18 11 5.5L27 18v4l-11 5.5L5 22Z" fill="#62d9a8"/>
+          <path d="m5 12 11 5.5L27 12v4l-11 5.5L5 16Z" fill="#adf2a3"/>
+          <path d="m5 10 11-5.5L27 10l-11 5.5Z" fill="#e4fdb7"/>
+        </svg>
+        Semrember <span>Deal Recall</span>
+      </div>
+      <span id="dataset"></span>
+      <button id="tryNote" class="secondary" hidden>Try a note</button>
+      <button id="helpBtn" class="plain"><svg><use href="#help"/></svg>How it works</button>
+      <button id="export" disabled><svg><use href="#download"/></svg>Export shortlist <span id="count">0</span></button>
+    </div>
+  </header>
+  <main class="wrap">
+    <noscript>Enable JavaScript to review the locally scored deals.</noscript>
+    <div class="intro">
+      <div>
+        <h1>Which deals could reopen?</h1>
+        <p>Pick a release to find the deals it could unblock.</p>
+      </div>
+      <div id="releases" role="group" aria-label="Shipped release"></div>
+    </div>
+    <section class="hero" aria-label="Pipeline comparison" aria-live="polite">
+      <div class="value">
+        <svg id="contours" viewBox="0 0 420 200" preserveAspectRatio="none" aria-hidden="true"></svg>
+        <p class="kicker">Potential ARR to revisit</p>
+        <strong id="total"></strong>
+        <p id="summary"></p>
+      </div>
+      <div class="compare">
+        <div class="metric">Exact phrase <div><i id="baselineBar"></i></div><b id="baseline"></b></div>
+        <div class="metric">Semrember <div><i id="modelBar"></i></div><b id="model"></b></div>
+        <p id="lift"></p>
+      </div>
+    </section>
+    <div class="workspace">
+      <section class="panel queue" aria-label="Opportunities">
+        <div id="views" role="group" aria-label="Filter deals"></div>
+        <div class="columns" aria-hidden="true"><span>Account / owner</span><span>Match</span><span>ARR (USD) ↓</span></div>
+        <div id="list"></div>
+      </section>
+      <section class="panel detail" id="detail" tabindex="-1" aria-label="Selected opportunity">
+        <p id="empty">Choose a deal to see the original loss note and model evidence.</p>
+        <div id="selected" hidden>
+          <div class="label" id="metadata"></div>
+          <h2 id="account"></h2>
+          <h3>Why we lost it</h3>
+          <blockquote id="note"></blockquote>
+          <h3>Closest example <span id="tag"></span></h3>
+          <p id="example"></p>
+          <details>
+            <summary>Inspect model evidence</summary>
+            <p id="scores"></p>
+            <p id="impact"></p>
+          </details>
+          <p id="hold" role="status"></p>
+          <div id="actions">
+            <button id="save"></button>
+            <button id="preview" class="secondary"><svg><use href="#mail"/></svg>Preview draft</button>
+          </div>
+        </div>
+      </section>
+    </div>
+    <footer>
+      <span id="coverage"></span>
+      <span>Historical values only · No emails sent · Shortlist resets on reload</span>
+      <button id="pilotBtn" hidden>Plan a pilot <svg><use href="#chevron"/></svg></button>
+    </footer>
+  </main>
+  <dialog id="pilot" aria-labelledby="pilotTitle">
+    <h2 id="pilotTitle">One release. 100 lost deals.</h2>
+    <p>Choose a recent launch. Compare the first ten Semrember suggestions with your team's usual CRM search. Have account owners check which deals the launch could genuinely unblock.</p>
+    <h3>What to bring</h3>
+    <p>A short release description, a few labeled examples and 100 separate, de-identified loss notes. Keep the notes on your own computer.</p>
+    <h3>Interested in a pilot?</h3>
+    <p>Share only the release category, approximate volume and review goal. GitHub issues are public. Leave out names, notes and confidential information.</p>
+    <form method="dialog">
+      <button class="secondary">Close</button>
+      <a href="https://github.com/sethuiyer/semrember/issues/new?title=Deal%20Recall%20pilot&amp;body=Release%20category%3A%20%0AApproximate%20number%20of%20losses%3A%20%0AReview%20goal%3A%20%0A%0APublic%20issue.%20Omit%20customer%20names%2C%20notes%20and%20private%20data." target="_blank" rel="noopener noreferrer">Discuss on GitHub ↗</a>
+    </form>
+  </dialog>
+  <dialog id="guide" aria-labelledby="guideTitle">
+    <h2 id="guideTitle">From release to shortlist</h2>
+    <p id="training"></p>
+    <h3>Compare the same loss notes</h3>
+    <p>Exact phrase finds the release name anywhere in the note, ignoring case. It counts even ambiguous hits. Semrember learns from labeled examples and suggests one blocker per deal.</p>
+    <p id="gates"></p>
+    <h3>Check the evidence</h3>
+    <p>Review the original note and the closest example. The model can miss negation or a second blocker. Check the release scope, current interest and permission to contact before adding a deal.</p>
+    <h3>Hand off to the account owner</h3>
+    <p>Export only shortlisted deals across all releases, with a draft for each. ARR is annual recurring revenue from historical deal values. It is neither a forecast nor a measure of accuracy.</p>
+    <form method="dialog"><button>Got it</button></form>
+  </dialog>
+  <dialog id="trial" aria-labelledby="trialTitle">
+    <h2 id="trialTitle">Try a loss note</h2>
+    <p>Use a de-identified example. Semrember scores it on this computer and keeps it out of the deal list.</p>
+    <textarea id="trialNote" aria-label="Loss note" rows="4" maxlength="2000">Finance needs weekly reports by email every Monday.</textarea>
+    <div id="result" role="status"></div>
+    <form method="dialog"><button class="secondary">Close</button><button type="button" id="score">Score note</button></form>
+  </dialog>
+  <dialog id="draft" aria-labelledby="draftTitle">
+    <h2 id="draftTitle">Outreach draft</h2>
+    <p>Verify the release details and contact permissions. Personalize before sending.</p>
+    <textarea id="message" aria-label="Draft text" rows="9" readonly></textarea>
+    <form method="dialog"><button class="secondary">Close</button><button type="button" id="copy">Copy draft</button></form>
+  </dialog>
+  <script src="sample.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
