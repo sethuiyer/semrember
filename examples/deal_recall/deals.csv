@@ -1,0 +1,21 @@
+id,account,owner,arr_usd,contactable,note
+D-1042,Northstar Labs,Maya Chen,126000,yes,"Legal paused the rollout. Customer records must stay in the European Union, including backups."
+D-1048,Fern & Field,Theo Bell,84000,yes,EU data residency was the only remaining blocker for procurement.
+D-1051,Alpine Works,Ana Cruz,72000,yes,Unable to sign without a Frankfurt region for data storage.
+D-1059,Portico Health,Maya Chen,58000,yes,Their DPO will not allow customer data outside the EU.
+D-1063,Orbit Freight,Sam Park,42000,yes,They require European hosting for workspace data before the pilot.
+D-1077,Riverline,Theo Bell,96000,yes,"SCIM provisioning is mandatory for all new tools."
+D-1080,Cinder Cloud,Ana Cruz,112000,yes,Okta must automatically deactivate users when they leave.
+D-1083,Harbor Digital,Sam Park,48000,yes,IT cannot manage manual onboarding and offboarding for 800 seats.
+D-1084,Beacon Systems,Maya Chen,62000,yes,Need to sync groups from their identity provider before launch.
+D-1090,June Studio,Ana Cruz,38000,yes,Scheduled exports are required for operations.
+D-1091,Lumen Foods,Theo Bell,67000,yes,Finance needs a CSV report by email every Monday morning.
+D-1095,Silver Kite,Sam Park,51000,yes,They want weekly reports sent to the finance team without logging in.
+D-1099,Marble Supply,Maya Chen,27000,yes,Ops asked for daily data export by email.
+D-1100,Dovetail Media,Ana Cruz,145000,yes,Requires EU-only storage and backups plus directory sync for employee accounts.
+D-1102,Peak Collective,Theo Bell,175000,yes,Needs scheduled exports plus SCIM provisioning before they can sign.
+D-1104,Pattern Press,Maya Chen,39000,yes,No budget this quarter after restructuring.
+D-1106,Loft Logistics,Sam Park,155000,yes,Project cancelled after merger with another firm.
+D-1107,Brookline Design,Sam Park,93000,yes,Requires offline access on trains.
+D-1110,Redwood Arts,Ana Cruz,180000,no,EU data residency required for renewal.
+D-1113,Quartz Works,Maya Chen,132000,no,SCIM provisioning required.

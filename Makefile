@@ -71,6 +71,15 @@ pilot-insurance-live:
 pilot-test:
 	$(DX_PYTHON) examples/pilot_insurance_ca/test_policy.py
 
+# Generate one portable HTML report, or score notes interactively on localhost.
+.PHONY: deal-recall deal-recall-live
+deal-recall: | $(BUILD)
+	$(CRYSTAL) run examples/deal_recall/demo.cr -- $(if $(DEALS),"$(DEALS)") > "$(BUILD)/deal-recall.html.tmp"
+	mv "$(BUILD)/deal-recall.html.tmp" "$(BUILD)/deal-recall.html"
+
+deal-recall-live:
+	$(CRYSTAL) run examples/deal_recall/live.cr
+
 bench: cli
 	AMEM=$(AMEM) $(CRYSTAL) run --release tools/bench.cr
 
