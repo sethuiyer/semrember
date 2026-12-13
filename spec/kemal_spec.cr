@@ -33,6 +33,31 @@ def kemal_request(handler : HTTP::Handler, method : String, path : String, body 
 end
 
 describe "Kemal HTTP integration" do
+  it "counts exact reads and independent decision gates without leaking keys" do
+    with_kemal do |handler, _service|
+      path = "/v1/kv/private"
+      kemal_request(handler, "PUT", path, %({"value":"inspect"}))
+      kemal_request(handler, "GET", path)
+      kemal_request(handler, "GET", path + "/exists")
+      kemal_request(handler, "GET", "/v1/kv/missing")
+      kemal_request(handler, "HEAD", path)
+      { {0, 1}, {2, 1}, {0, 0}, {2, 0} }.each do |margin, novelty|
+        body = {text: "private", min_margin: margin, min_novelty: novelty}.to_json
+        kemal_request(handler, "POST", "/v1/escalate", body).status_code.should eq 200
+      end
+      scrape = kemal_request(handler, "GET", "/metrics")
+      scrape.status_code.should eq 200
+      scrape.headers["Content-Type"].should contain("text/plain; version=0.0.4")
+      scrape.body.should_not contain("private")
+      scrape.body.lines.reject(&.starts_with?("#")).should eq([
+        "semrember_exact_hits_total 1",
+        "semrember_semantic_hits_total 1",
+        "semrember_novelty_rejections_total 2",
+        "semrember_margin_rejections_total 2",
+      ])
+    end
+  end
+
   it "removes a wave of expired keys from exact and semantic reads" do
     with_kemal do |handler, service|
       ["disk", "host", "cert"].each do |key|

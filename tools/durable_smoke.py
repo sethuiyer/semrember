@@ -51,6 +51,12 @@ def main():
         process = start()
         try:
             request("PUT", "kv/disk", {"value": "free_disk"})
+            request("PUT", "kv/idle", {"value": "gone"})
+            request("POST", "kv/idle/expire", {"seconds": 1})
+            before = data.read_bytes()
+            time.sleep(2.2)
+            assert data.read_bytes() != before, "no durable expiry sweep during idle period"
+            assert not request("GET", "kv/idle/exists")["exists"]
             request("PUT", "kv/deleted", {"value": "gone"})
             request("DELETE", "kv/deleted")
             request("PUT", "kv/offline-expiry", {"value": "gone"})

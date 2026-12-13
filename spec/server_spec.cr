@@ -18,6 +18,20 @@ def put(server : Semrember::Server, key : String, value : String)
 end
 
 describe Semrember::Server do
+  it "refuses unprotected external listeners and invalid tokens" do
+    server = Semrember::Server.new(nil, nil)
+    expect_raises(ArgumentError, /token-file/) { server.configure_kemal("0.0.0.0", 7379) }
+    ["", "short", "a" * 32 + "\nmore"].each do |token|
+      expect_raises(ArgumentError) { Semrember::Server.new(nil, nil, token: token) }
+    end
+  end
+
+  it "never substitutes composed evidence for an explicit novelty limit" do
+    server = Semrember::Server.new(nil, nil, File.join(__DIR__, "../examples/incidents.csv"))
+    body = {text: "disk full", min_novelty: 0.1, compose: true}
+    request(server, "POST", "/v1/escalate", body.to_json)[0].should eq 400
+  end
+
   it "learns writes into an empty service and returns previous exact values" do
     server = Semrember::Server.new(nil, nil)
     status, body = put(server, "disk full", "free_disk")

@@ -13,6 +13,20 @@ See [API examples](docs/EXAMPLES.md) for curl, Python and JavaScript, and
 
 ---
 
+## Prometheus
+
+`GET /metrics` (outside `/v1`) returns Prometheus text format 0.0.4.
+Counters start at zero on each server start. No keys or labels are exported.
+
+- `semrember_exact_hits_total`: successful exact key GETs, excluding HEAD, EXISTS and TTL.
+- `semrember_semantic_hits_total`: handled ESCALATE decisions, not SIMILAR candidate lists.
+- `semrember_novelty_rejections_total`: `out_of_domain` or `both`.
+- `semrember_margin_rejections_total`: `ambiguous` or `both`.
+
+A `both` decision increments both rejection counters. Do not sum them to count
+requests. Use `rate(semrember_novelty_rejections_total[5m])` to track unfamiliar
+queries per second. Restrict scrape access like the rest of the service.
+
 ## Exact operations
 
 Reads return dictionary values. Writes also update the live semantic index.
@@ -90,7 +104,7 @@ Body: `{"seconds": 60}`
 ```
 
 `ttl` is `null` when the key has no expiry or does not exist. Expiry is
-applied lazily before exact and semantic reads and removes both the
+checked before exact and semantic reads and by a one-second background sweep. It removes both the
 record and its live semantic observation. Expired records cannot be
 revived by EXPIRE.
 
@@ -137,6 +151,7 @@ Two independent gates decide, and `reason` names which one fired:
 | reason | meaning |
 |---|---|
 | `handled` | both gates passed; `action` is a suggestion for the application |
+| `composed` | opt-in two-word evidence supported the winner despite high novelty |
 | `ambiguous` | the top-label margin is below the configured threshold |
 | `out_of_domain` | lexical novelty exceeds the configured threshold |
 | `both` | both gates failed; also used when the live service has no candidates |
@@ -144,6 +159,18 @@ Two independent gates decide, and `reason` names which one fired:
 * **margin** — `(s1−s2)/(|s1|+|s2|)`, the scale-free gap between the two highest scores, in `[0, 1]`.
 * **novelty** — `1 − k'(XX'+λI)⁻¹k`, the ridge leverage on the lexical
   subspace, in `[0, 1]`.
+
+With `"compose":true`, a high-novelty query may still be handled if the
+margin passes and two nearest records independently support the winner.
+The query must be at most 128 bytes with two distinct whitespace-separated
+alphanumeric words of at least three characters each. Each neighbor must
+match a different word (case-insensitive, whole whitespace tokens), have
+positive similarity and carry the winning label. Neither word may appear
+under another label. This extra scan is only done for unfamiliar queries.
+`supporting_keys` identifies both records and `novelty` remains the raw
+score. An explicit `min_novelty` cannot be combined with `compose:true` (400).
+This heuristic ignores word order and can be wrong. It is off by default.
+Python: `client.escalate("disk full", compose=True)`.
 
 The gates measure different properties and can still accept a wrong answer.
 Choose `min_margin` and `min_novelty` using held-out examples from your own
@@ -306,9 +333,15 @@ dependency.
 semrember-server --train corpus.csv --key message --value action
 semrember-server --train corpus.csv --key message --value action --index
 semrember-server --model brain.amem --static models/potion-base-8M.bin
-semrember-server --host 0.0.0.0 --port 7379
+semrember-server --host 0.0.0.0 --port 7379 --token-file private-state/token
 ```
 
-**There is no authentication.** The service binds to `127.0.0.1` by default.
-Put it behind something that authenticates before exposing it beyond the
-host — it has no notion of tenants or namespaces.
+`--token-file` is optional on `127.0.0.1` and `::1`, required on every other
+bind address. Generate a dedicated secret with `openssl rand -hex 32`, protect
+the file, and restart to rotate. Do not reuse the snapshot encryption key.
+Send `Authorization: Bearer <token>` on all API and `/metrics` requests,
+including probes. Missing or invalid credentials return 401. In Python use
+`Semrember(token=Path("private-state/token").read_text().strip())` with
+`Path` from `pathlib`. For Prometheus use `authorization.credentials_file`.
+The shared token grants full access, not per-tenant authorization. The server
+speaks plain HTTP: terminate TLS before crossing an untrusted network.

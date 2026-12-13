@@ -41,9 +41,10 @@ class SemremberError(RuntimeError):
 class Semrember:
     """A client for the semrember HTTP/JSON service."""
 
-    def __init__(self, url: str = DEFAULT_URL, timeout: float = 5.0):
+    def __init__(self, url: str = DEFAULT_URL, timeout: float = 5.0, *, token: str | None = None):
         self.url = url.rstrip("/")
         self.timeout = timeout
+        self._token = token
 
     # ── transport ────────────────────────────────────────────────────────
     def _request(self, method: str, path: str, body: Any = None) -> Any:
@@ -54,6 +55,8 @@ class Semrember:
             data = json.dumps(body).encode("utf-8")
             headers["Content-Type"] = "application/json"
         req = urllib.request.Request(url, data=data, headers=headers, method=method)
+        if self._token is not None:
+            req.add_unredirected_header("Authorization", f"Bearer {self._token}")
         try:
             with urllib.request.urlopen(req, timeout=self.timeout) as resp:
                 payload = resp.read().decode("utf-8")
@@ -176,7 +179,7 @@ class Semrember:
         return list(out.get("candidates", []))
 
     def escalate(self, text: str, min_margin: float = 0.35,
-                 min_novelty: float = 0.55) -> dict:
+                 min_novelty: float | None = None, *, compose: bool = False) -> dict:
         """Decide whether to act, and say why.
 
         Returns a dict with `decision` ("handle" or "escalate"), `reason`
@@ -184,11 +187,12 @@ class Semrember:
         ranked candidates and — when the answer was escalated — nothing
         hidden: the caller gets the evidence, not just a refusal.
         """
-        return self._request("POST", "/v1/escalate", {
-            "text": text,
-            "min_margin": min_margin,
-            "min_novelty": min_novelty,
-        })
+        body = {"text": text, "min_margin": min_margin}
+        if min_novelty is not None:
+            body["min_novelty"] = min_novelty
+        if compose:
+            body["compose"] = True
+        return self._request("POST", "/v1/escalate", body)
 
     def novelty(self, text: str) -> float:
         """Out-of-distribution score in [0, 1]; 1 means nothing stored resembles it."""

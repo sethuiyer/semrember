@@ -44,6 +44,52 @@ private def with_test_encoders(&block : String, String ->)
 end
 
 describe Semrember::EncryptedStore do
+  it "seeds once under the store lock and never replaces live changes" do
+    with_store do |path, key|
+      seed = path + ".csv"
+      File.write(seed, "issue,fix\ndisk,clean\nhost,restart\n")
+      server = Semrember::Server.new(nil, nil, key_col: "issue", val_col: "fix", data: path, encryption_key: key, seed: seed)
+      begin
+        server.records["disk"].should eq "clean"
+        request(server, "POST", "/v1/similar", %({"text":"disk"}))[1]["candidates"][0]["value"].as_s.should eq "clean"
+        put(server, "disk", "inspect")
+        request(server, "DELETE", "/v1/kv/host")
+      ensure
+        server.close
+      end
+      File.delete(seed)
+      saved = File.read(path)
+      restarted = Semrember::Server.new(nil, nil, data: path, encryption_key: key, seed: seed)
+      begin
+        restarted.records.should eq({"disk" => "inspect"})
+        File.read(path).should eq saved
+      ensure
+        restarted.close
+      end
+    end
+  end
+
+  it "does not commit invalid seeds or fall back to a seed after authentication failure" do
+    with_store do |path, key|
+      seed = path + ".semr"
+      expect_raises(ArgumentError) { Semrember::Server.new(nil, nil, seed: seed) }
+      File.write(seed, %({"disk":1}))
+      expect_raises(JSON::ParseException) { Semrember::Server.new(nil, nil, data: path, encryption_key: key, seed: seed) }
+      File.exists?(path).should be_false
+      File.write(seed, %({"disk":"clean"}))
+      Semrember::Server.new(nil, nil, data: path, encryption_key: key, seed: seed).close
+      expect_raises(Semrember::PersistenceError) do
+        Semrember::Server.new(nil, nil, data: path, encryption_key: Bytes.new(32), seed: seed)
+      end
+      restored = Semrember::Server.new(nil, nil, data: path, encryption_key: key)
+      begin
+        restored.records["disk"].should eq "clean"
+      ensure
+        restored.close
+      end
+    end
+  end
+
   it "reads a fixture encrypted with the official Etebase JS CryptoManager" do
     with_store do |path, key|
       # etebase@0.43.0, key=42*32, context=SemrStor, AD=SMRENC01.

@@ -1,0 +1,6 @@
+*
+!src/
+!shard.yml
+!shard.lock
+!examples/incidents.csv
+!LICENSE

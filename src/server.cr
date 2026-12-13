@@ -17,6 +17,7 @@
 # the semantic layer has no Redis equivalent at all.
 
 require "kemal"
+require "crypto/subtle"
 require "json"
 require "deque"
 require "./semrember"
@@ -39,37 +40,39 @@ module Semrember
     @query_buffer_limit : Int32 = 128
     @poison_history_limit : Int32 = 64
 
+    @exact_hits = Atomic(Int64).new(0_i64)
+    @semantic_hits = Atomic(Int64).new(0_i64)
+    @novelty_rejections = Atomic(Int64).new(0_i64)
+    @margin_rejections = Atomic(Int64).new(0_i64)
+
     def initialize(model : String?, static : String?, train : String? = nil,
                    key_col : String = "message", val_col : String = "action",
                    data : String? = nil, encryption_key : Bytes? = nil,
-                   min_counter : Int64 = 0, index : Mips::Config? = nil)
+                   min_counter : Int64 = 0, index : Mips::Config? = nil, seed : String? = nil,
+                   @token : String? = nil)
+      if token = @token
+        unless token.matches?(/\A[A-Za-z0-9._~+\/-]{32,256}\z/)
+          raise ArgumentError.new("expected a 32–256 character bearer token (use openssl rand -hex 32)")
+        end
+      end
+      raise ArgumentError.new("--seed requires --data") if seed && !data
       raise ArgumentError.new("--model and --train are mutually exclusive") if model && train
       raise ArgumentError.new("data and encryption_key must be supplied together") unless data.nil? == encryption_key.nil?
       raise ArgumentError.new("durable mode cannot be combined with --model or --train") if data && (model || train)
       encoder = static.try { |p| StaticEncoder.new(p) }
       @encoder = encoder
+      @records = train ? Csv.load_pairs(train, key_col, val_col).to_h : Hash(String, String).new
       @mem = if model
                Memory.load(model, static: encoder)
-             elsif train
-               Memory.new(solver: :dual, static: encoder, index: index).fit(
-                 Csv.load_pairs(train.not_nil!, key_col, val_col).to_h)
              else
                Memory.new(solver: :dual, static: encoder, index: index)
              end
-      @records = {} of String => String
+      @mem.fit(@records) if train
       @expiry = {} of String => Time
       @query_buffer = Deque(String).new
       @poison_history = [] of NamedTuple(at: Time, key: String, suspicion: Float64, verdict: String)
       @lock = Mutex.new
       @started = Time.utc
-      # A model loaded from disk has no training keys — the file format does
-      # not persist them — so the exact record store starts empty and the
-      # similarity layer is unavailable.  A model trained here has both.
-      if train
-        Csv.load_pairs(train.not_nil!, key_col, val_col).each do |(k, v)|
-          @records[k] = v
-        end
-      end
       if data
         encoder_id = encoder.try { |e| "#{e.tokenizer}:#{e.dim}:#{e.fingerprint}" }
         store = EncryptedStore.new(data, encryption_key.not_nil!, encoder_id, min_counter)
@@ -77,9 +80,20 @@ module Semrember
         begin
           snapshot_existed = store.exists?
           @records, @expiry = store.load
+          if seed && !snapshot_existed
+            @records = case File.extname(seed).downcase
+                       when ".semr"
+                         Hash(String, String).from_json(File.read(seed))
+                       when ".csv"
+                         Csv.load_pairs(seed, key_col, val_col).to_h
+                       else
+                         raise ArgumentError.new("--seed expects a .csv or .semr file")
+                       end
+            raise ArgumentError.new("seed contains no records") if @records.empty?
+          end
           expired = @expiry.select { |_, deadline| deadline <= Time.utc }.keys
           expired.each { |key| @records.delete(key); @expiry.delete(key) }
-          @mem = Memory.new(solver: :dual, static: @encoder, index: index).fit(@records)
+          @mem.fit(@records)
           # Do not rewrite a valid snapshot merely because the process restarted.
           # Persist only a new file, a purge, or newly-recorded encoder metadata.
           if !snapshot_existed || !expired.empty? || store.encoder_upgrade_pending
@@ -97,7 +111,7 @@ module Semrember
     end
 
     def close
-      @store.try(&.close)
+      @lock.synchronize { @store.try(&.close) }
     end
 
     # Build candidate state first; only publish it after the disk commit succeeds.
@@ -136,10 +150,30 @@ module Semrember
       puts "  semantic: POST /v1/similar  POST /v1/escalate  GET /v1/novelty"
       # Our CLI has already consumed its options. Kemal owns the HTTP
       # lifecycle and graceful shutdown, but must not parse ARGV again.
-      Kemal.run(args: nil)
+      stop = Channel(Nil).new
+      spawn do
+        loop do
+          select
+          when stop.receive?
+            break
+          when timeout(1.second)
+            @lock.synchronize { purge_all_expired unless @expiry.empty? }
+          end
+        end
+      rescue ex : PersistenceError
+        STDERR.puts "expiration sweep stopped: #{ex.message}"
+      end
+      begin
+        Kemal.run(args: nil)
+      ensure
+        stop.close
+      end
     end
 
     def configure_kemal(host : String, port : Int32)
+      unless @token || {"127.0.0.1", "::1"}.includes?(host)
+        raise ArgumentError.new("binding outside 127.0.0.1 or ::1 requires --token-file")
+      end
       Kemal.config do |config|
         config.app_name = "semrember"
         config.host_binding = host
@@ -151,6 +185,10 @@ module Semrember
 
       # Keep the memory engine independent of Kemal. The HTTP layer mounts
       # explicit versioned routes and delegates their work to this service.
+      get "/metrics" do |ctx|
+        handle(ctx)
+        nil
+      end
       api = Kemal::Router.new("/v1")
       {"/ping", "/info", "/novelty", "/kv", "/kv/"}.each do |path|
         api.get(path) { |ctx| handle(ctx); nil }
@@ -166,7 +204,7 @@ module Semrember
 
       # Kemal re-renders registered error statuses. Preserve a JSON error
       # the service already produced; framework errors also use JSON.
-      {400, 404, 405, 413, 500}.each do |status|
+      {400, 401, 404, 405, 413, 500}.each do |status|
         Kemal.config.add_error_handler(status) do |ctx, _error|
           ctx.response.content_type = "application/json"
           body = ctx.get?("semrember.response")
@@ -181,6 +219,23 @@ module Semrember
       path = ctx.request.path
       method = ctx.request.method == "HEAD" ? "GET" : ctx.request.method
       begin
+        if token = @token
+          header = ctx.request.headers["Authorization"]?
+          unless header && header.bytesize == token.bytesize + 7 &&
+                 header.byte_slice(0, 7).compare("Bearer ", case_insensitive: true) == 0 &&
+                 Crypto::Subtle.constant_time_compare(header.to_slice[7..], token.to_slice)
+            ctx.response.headers["WWW-Authenticate"] = "Bearer"
+            respond(ctx, 401) { |j| j.object { j.field "error", "unauthorized" } }
+            return
+          end
+        end
+        if path == "/metrics" && method == "GET"
+          ctx.response.content_type = "text/plain; version=0.0.4; charset=utf-8"
+          unless ctx.request.method == "HEAD"
+            ctx.response.print metrics
+          end
+          return
+        end
         @store.try(&.ensure_healthy!)
         if {"/v1/ping", "/v1/info", "/v1/novelty", "/v1/kv"}.includes?(path) && method != "GET"
           respond(ctx, 405) { |j| j.object { j.field "error", "method not allowed" } }
@@ -253,6 +308,21 @@ module Semrember
       end
     end
 
+    private def metrics : String
+      String.build do |io|
+        {
+          {"exact_hits", "Successful exact GET requests.", @exact_hits.get},
+          {"semantic_hits", "Handled ESCALATE requests.", @semantic_hits.get},
+          {"novelty_rejections", "ESCALATE novelty failures including both gates.", @novelty_rejections.get},
+          {"margin_rejections", "ESCALATE margin failures including both gates.", @margin_rejections.get},
+        }.each do |name, help, value|
+          io << "# HELP semrember_" << name << "_total " << help << '\n'
+          io << "# TYPE semrember_" << name << "_total counter\n"
+          io << "semrember_" << name << "_total " << value << '\n'
+        end
+      end
+    end
+
     private def info_json(j : JSON::Builder)
       j.field "version", Semrember::VERSION
       j.field "uptime_seconds", (Time.utc - @started).total_seconds.to_i64
@@ -293,6 +363,7 @@ module Semrember
         if expired.nil?
           respond(ctx, 404) { |j| j.object { j.field "error", "not found" } }
         else
+          @exact_hits.add(1_i64) if ctx.request.method == "GET"
           respond(ctx, 200) { |j| j.object { j.field "key", key; j.field "value", expired.not_nil! } }
         end
       when "PUT"
@@ -314,8 +385,8 @@ module Semrember
             if qs.size >= 3
               poison_result = @mem.poison_check(key, value, qs)
               @poison_history << {at: Time.utc, key: key,
-                suspicion: poison_result.not_nil!.suspicion,
-                verdict: poison_result.not_nil!.verdict}
+                                  suspicion: poison_result.not_nil!.suspicion,
+                                  verdict: poison_result.not_nil!.verdict}
               while @poison_history.size > @poison_history_limit
                 @poison_history.shift
               end
@@ -473,6 +544,31 @@ module Semrember
       end
     end
 
+    # Opt-in evidence for terse alerts assembled from two different examples.
+    # Neither a substring match nor a single agreeing neighbor is sufficient.
+    private def composition_support(text : String, label : String) : Array(String)?
+      return unless text.bytesize <= 128
+      terms = text.downcase.split
+      return unless terms.size == 2 && terms[0] != terms[1]
+      return unless terms.all? { |word| word.size >= 3 && word.each_char.all?(&.alphanumeric?) }
+      nearest = @mem.similar(text, 2)
+      return unless nearest.size == 2
+      support = [] of String
+      nearest.each do |key, score|
+        return unless score > 0 && @records[key] == label
+        words = key.downcase.split
+        matched = terms.select { |term| words.includes?(term) }
+        return unless matched.size == 1 && !support.includes?(matched.first)
+        support << matched.first
+      end
+      # A term used by another action isn't unambiguous evidence.
+      @records.each do |key, value|
+        next if value == label
+        return if key.downcase.split.any? { |word| terms.includes?(word) }
+      end
+      nearest.map(&.[0])
+    end
+
     # The escalation endpoint: decide, and always say why.  Two independent
     # gates — the scale-free top-2 margin and the out-of-distribution score
     # — catch different failure modes, and the evidence names the stored
@@ -482,10 +578,19 @@ module Semrember
       text = required_string(body, "text")
       min_margin = jfloat(body["min_margin"]?, 0.35)
       min_novelty = jfloat(body["min_novelty"]?, 0.55)
-      ranked, nov = @lock.synchronize do
+      compose = bool_field(body, "compose", false)
+      if compose && body.has_key?("min_novelty")
+        raise ArgumentError.new("compose cannot override an explicit min_novelty")
+      end
+      ranked, nov, support = @lock.synchronize do
         purge_all_expired
         remember_query(text)
-        {@mem.query(text, 3), @mem.novelty(text)}
+        results = @mem.query(text, 3)
+        novelty = @mem.novelty(text)
+        evidence = if compose && novelty > min_novelty && !results.empty?
+                     composition_support(text, results.first[0])
+                   end
+        {results, novelty, evidence}
       end
       margin = 0.0_f64
       if ranked.size >= 2
@@ -502,12 +607,17 @@ module Semrember
                  "both"
                elsif ambiguous
                  "ambiguous"
+               elsif support
+                 "composed"
                elsif ood
                  "out_of_domain"
                else
                  "handled"
                end
-      handled = reason == "handled" && ranked.any?
+      handled = reason == "handled" || reason == "composed"
+      @semantic_hits.add(1_i64) if handled
+      @novelty_rejections.add(1_i64) if ood && !handled
+      @margin_rejections.add(1_i64) if ambiguous
       respond(ctx, 200) do |j|
         j.object do
           j.field "decision", handled ? "handle" : "escalate"
@@ -515,7 +625,8 @@ module Semrember
           j.field "reason", reason
           j.field "margin", margin
           j.field "novelty", nov
-          j.field "action", handled && ranked.any? ? ranked[0][0] : JSON::Any.new(nil)
+          j.field "action", handled ? ranked[0][0] : JSON::Any.new(nil)
+          j.field "supporting_keys", support if handled && support
           j.field "candidates" do
             j.array do
               ranked.each do |(label, score)|
@@ -766,7 +877,8 @@ module Semrember
     private def purge_all_expired
       @store.try(&.ensure_healthy!)
       now = Time.utc
-      expired = @expiry.keys.select { |key| @expiry[key] <= now }
+      expired = [] of String
+      @expiry.each { |key, deadline| expired << key if deadline <= now }
       return if expired.empty?
 
       if @store

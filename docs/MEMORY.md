@@ -158,7 +158,7 @@ Refitting rebuilds vocabulary and IDF; semantic scores can change compared
 with the earlier model whose online vocabulary stayed fixed. The current
 exact record values come from your restored source records.
 
-Expiration is lazy. A read or semantic operation removes expired observations
+The running server sweeps deadlines every second. Reads and semantic operations also remove expired observations
 from the relevant live state before using them. A PUT replaces a record and
 clears its prior TTL. In default mode, neither deadlines nor live writes survive a restart. Durable
 mode preserves them and removes expired records before rebuilding the index at

@@ -16,6 +16,19 @@ build/semrember-server --data private-state/state.enc \
   --encryption-key-file private-state/secret.key
 ```
 
+To bootstrap from a runbook, add `--seed examples/incidents.csv` to the
+**first** start above. CSV uses the training loader (`--key message --value action`
+by default; last duplicate wins). Alternatively, `--seed baseline.semr` takes a
+nonempty UTF-8 JSON object of string keys and values, for example
+`{"disk full":"free_disk","host down":"check_host"}`. Seeds are plaintext,
+not AMEM weights, and contain no TTLs. Protect sensitive baselines separately.
+
+The server fits the index and saves the first encrypted snapshot before
+listening. Existing snapshots always win, even when empty: you can leave
+`--seed` configured and remove the seed file. Authentication failures never
+trigger reseeding. A missing state volume looks like first boot, so verify
+mounts before starting and keep backups.
+
 Generate the key **once**, retain it securely, and reuse both paths on restart.
 The key is exactly 32 cryptographically random binary bytes, not a password or
 hex string. Keep key backups separately from encrypted snapshot backups. Losing
@@ -80,7 +93,8 @@ without the key. Counter gaps are allowed after a failed commit. Omitting
 
 Snapshots contain all exact keys, values and UTC deadlines. Deletion removes
 records from the next snapshot; it does not securely erase old filesystem blocks
-or backups. Expiration remains lazy during operation and is also applied at boot.
+or backups. The server purges expired records at boot, on access and in a
+background sweep every second. A sweep with expired records commits one snapshot.
 
 ## Encryption and relationship to EteSync
 

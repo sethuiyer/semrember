@@ -26,6 +26,34 @@ export a shortlist for the account owners.
 Open `examples/deal_recall/index.html` locally for the interactive synthetic
 demo. With Crystal installed, run `make deal-recall-live` to score your own note.
 
+## Run with Docker
+
+Build locally, or after a tagged release pull `ghcr.io/sethuiyer/semrember:<tag>`
+instead of building. The image includes the incident sample and runs as UID 10001.
+
+```sh
+docker build -t semrember .
+mkdir -p -m 700 private-state
+# Generate once, not on every restart
+(umask 077; openssl rand -hex 32 > private-state/token)
+docker run --rm --user "$(id -u):$(id -g)" -p 127.0.0.1:7379:7379 \
+  -v "$PWD/private-state/token:/token:ro" semrember \
+  --token-file /token --train /incidents.csv
+# In another terminal:
+auth="Authorization: Bearer $(cat private-state/token)"
+curl -fsS -H "$auth" http://127.0.0.1:7379/v1/ping
+curl -fsS -H "$auth" http://127.0.0.1:7379/metrics
+```
+
+The container listens on all internal interfaces and requires a bearer token.
+Use TLS at a proxy across untrusted networks. For [durable storage](docs/DURABILITY.md), mount
+a writable state directory and a separate read-only key. Use `--seed /incidents.csv`
+instead of `--train` to initialize only on first boot.
+
+Publishing a GitHub release with a `v`-prefixed tag triggers the image workflow
+for Linux amd64 and arm64. Make the GHCR package public before advertising
+anonymous pulls. Pin the release tag or digest in deployments.
+
 ## Install
 
 Requires Crystal >= 1.12, Shards, Git, Make, and the system C toolchain/libraries.
@@ -68,6 +96,19 @@ curl -fsS http://127.0.0.1:7379/v1/escalate \
 
 The second response should have `handled: true` and
 `action: "renew_certificate"`. No LLM API key is required.
+
+For a message absent from the CSV, compare normal escalation with an
+opt-in two-word lookup:
+
+```sh
+curl -fsS http://127.0.0.1:7379/v1/escalate --json '{"text":"disk full"}'
+curl -fsS http://127.0.0.1:7379/v1/escalate --json '{"text":"disk full","compose":true}'
+```
+
+The first escalates because the phrase is unfamiliar. The second returns
+`free_disk` with `reason: composed` and both supporting keys. This is a
+word-overlap heuristic, not synonym understanding. Review the [decision
+rules](API.md#post-v1escalate) before enabling it.
 
 Follow the [full five-minute walkthrough](docs/QUICKSTART.md) to try exact
 reads, similarity, an overwrite, and the Python client. Initial toolchain
@@ -150,7 +191,8 @@ CI checks the examples, installation target, and persistence behavior.
 - [Counterfactual compaction pilot](docs/COMPACTION_STUDY.md)
 - [AMEM v3 binary format](FORMAT.md)
 
-The service binds to `127.0.0.1:7379` by default and has no authentication.
+The service binds to `127.0.0.1:7379` by default. Set `--token-file` to require
+a bearer token for all API requests and metrics. This is mandatory outside `127.0.0.1` or `::1`.
 For deployment details, see [the API deployment notes](API.md#deployment).
 
 MIT license. Optional embedding models have their own terms; see [MODELS.md](MODELS.md).

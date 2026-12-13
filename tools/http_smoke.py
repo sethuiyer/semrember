@@ -20,7 +20,7 @@ from semrember_client import Semrember, SemremberError
 
 
 @contextmanager
-def service(executable: Path, *args: str):
+def service(executable: Path, *args: str, token: str | None = None):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
@@ -30,7 +30,7 @@ def service(executable: Path, *args: str):
             env={**os.environ, "KEMAL_ENV": "production"}, stdout=log, stderr=log,
         )
         try:
-            kb = Semrember(f"http://127.0.0.1:{port}", timeout=2)
+            kb = Semrember(f"http://127.0.0.1:{port}", timeout=2, token=token)
             for _ in range(100):
                 if proc.poll() is not None:
                     log.seek(0)
@@ -103,8 +103,38 @@ def main() -> None:
                 decision = kb.escalate(row["message"])
                 assert decision["handled"] and decision["action"] == row["action"], decision
         print("PASS: all 34 bundled incident routes")
+        assert kb.escalate("disk full")["reason"] == "out_of_domain"
+        for query in ("disk full", "quota full"):
+            decision = kb.escalate(query, compose=True)
+            assert decision["reason"] == "composed" and decision["action"] == "free_disk"
+            assert set(decision["supporting_keys"]) == {"filesystem is full", "disk quota exceeded"}
+        for query in ("disk not full", "disk purple", "cache disk", "config failed", "disk timeout"):
+            assert kb.escalate(query, compose=True)["action"] is None, query
+        assert not kb.escalate("disk full", min_margin=1, compose=True)["handled"]
+        assert kb.escalate("certificate expired", compose=True)["reason"] == "handled"
+        kb.set("disk quota exceeded", "inspect")
+        assert kb.escalate("disk full", compose=True)["reason"] != "composed"
+        print("PASS: opt-in composition, conflicts, unfamiliar text, margin and live corrections")
 
     with tempfile.TemporaryDirectory() as temporary:
+        token_file = Path(temporary) / "token"
+        token = os.urandom(32).hex()
+        token_file.write_text(token + "\n")
+        with service(server, "--token-file", str(token_file), token=token) as kb:
+            kb.set("private", "original")
+            for method, path, body in (("GET", "/metrics", None), ("GET", "/v1/kv/private", None),
+                                       ("PUT", "/v1/kv/private", {"value": "changed"}),
+                                       ("POST", "/v1/escalate", {"text": "private"})):
+                for invalid in (None, "x" * 64):
+                    try:
+                        Semrember(kb.url, token=invalid)._request(method, path, body)
+                    except SemremberError as exc:
+                        assert exc.status == 401, exc
+                    else:
+                        raise AssertionError(f"unauthorized access to {path}")
+            assert kb.get("private") == "original"
+        print("PASS: bearer authentication for reads, writes, decisions and metrics")
+
         model = str(Path(temporary) / "memory.amem")
         subprocess.run([str(cli), "train", str(corpus), "message", "action", model], check=True, capture_output=True)
         with service(server, "--model", model) as kb:
